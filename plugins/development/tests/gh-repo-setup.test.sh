@@ -27,7 +27,7 @@ check payload_rules "[[ \$(types <<<'$p') == '[\"deletion\",\"non_fast_forward\"
 check payload_no_bypass "jq -e '.bypass_actors == []' <<<'$p' >/dev/null"
 
 p="$(payload --check check --check smoke)"
-check payload_checks "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"check\"}, {\"context\": \"smoke\"}]' <<<'$p' >/dev/null"
+check payload_checks "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"check\", \"integration_id\": 15368}, {\"context\": \"smoke\", \"integration_id\": 15368}]' <<<'$p' >/dev/null"
 
 p="$(payload --require-pr)"
 check payload_pr "jq -e '.rules[] | select(.type == \"pull_request\") | .parameters.allowed_merge_methods == [\"squash\"]' <<<'$p' >/dev/null"
@@ -210,7 +210,7 @@ rm -f "$GH_LOG".*
 : >"$GH_LOG"
 "$SCRIPT" o/r --apply --no-require-pr --check ci --admin-bypass >/dev/null || true
 check override_drops_pr "jq -e '[.rules[].type] | index(\"pull_request\") == null' '$GH_LOG.PUT' >/dev/null"
-check override_replaces_checks "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"ci\"}]' '$GH_LOG.PUT' >/dev/null"
+check override_replaces_checks "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"ci\", \"integration_id\": 15368}]' '$GH_LOG.PUT' >/dev/null"
 check override_adds_bypass "jq -e '.bypass_actors | length == 1' '$GH_LOG.PUT' >/dev/null"
 
 # require_pr_keeps_stricter_existing_rule (review finding 1)
@@ -229,7 +229,7 @@ jq -n '{id: 9, name: "protect main", enforcement: "active", bypass_actors: [],
 check strict_audit_ok "! grep -q '^diff ruleset' '$TMP/out'"
 "$SCRIPT" o/r --apply --require-pr --check check --check smoke >/dev/null || true
 check strict_keeps_approvals "jq -e '.rules[] | select(.type == \"pull_request\") | .parameters.required_approving_review_count == 2 and .parameters.require_code_owner_review == true' '$GH_LOG.PUT' >/dev/null"
-check strict_keeps_integration_id "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"check\", \"integration_id\": 15368}, {\"context\": \"smoke\"}]' '$GH_LOG.PUT' >/dev/null"
+check strict_keeps_integration_id "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"check\", \"integration_id\": 15368}, {\"context\": \"smoke\", \"integration_id\": 15368}]' '$GH_LOG.PUT' >/dev/null"
 check strict_keeps_strict_policy "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.strict_required_status_checks_policy == true' '$GH_LOG.PUT' >/dev/null"
 
 # audit_shows_pr_parameter_change: a merge method change is a diff, not ok.
@@ -239,6 +239,16 @@ printf '[{"id": 9, "name": "protect main", "source_type": "Repository"}]\n' >"$F
 jq '.rules |= map(if .type == "pull_request" then .parameters.allowed_merge_methods = ["merge", "squash"] else . end)' \
   "$TMP/strict/repos_o_r_rulesets_9.json" >"$FIX/repos_o_r_rulesets_9.json"
 check pr_params_diff "! '$SCRIPT' o/r --require-pr --check check >'$TMP/out' && grep -q '^diff ruleset protect main rules' '$TMP/out'"
+
+# any_source_check_moves_to_actions: a check without an app gets GitHub Actions.
+fixture any-source
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[{"id": 7, "name": "default-branch", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
+payload --check check | jq '. + {id: 7} | (.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = [{context: "check"}, {context: "netlify", integration_id: 999}]' >"$FIX/repos_o_r_rulesets_7.json"
+"$SCRIPT" o/r >"$TMP/out" || true
+check any_source_audit_diff "grep -q '^diff ruleset default-branch rules' '$TMP/out'"
+"$SCRIPT" o/r --apply >/dev/null || true
+check any_source_to_actions "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"check\", \"integration_id\": 15368}, {\"context\": \"netlify\", \"integration_id\": 999}]' '$GH_LOG.PUT' >/dev/null"
 
 # pr_template_any_case_in_root
 fixture template-root

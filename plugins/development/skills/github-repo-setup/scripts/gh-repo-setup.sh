@@ -28,10 +28,15 @@
 # conventional-title jobs, when their workflows exist) are added to the
 # required checks when the ruleset has a PR rule or the admin bypass. Without
 # either, they would block each direct push.
+#
+# A required check must come from GitHub Actions. A check that already names
+# another app keeps it.
 set -euo pipefail
 
 RULESET_NAME='default-branch'
 ADMIN_ROLE_ID=5
+# The GitHub Actions app. A required check without an app gets this source.
+ACTIONS_APP_ID=15368
 SETTINGS='{
   "allow_squash_merge": true,
   "allow_merge_commit": false,
@@ -90,7 +95,8 @@ ruleset_payload() {
     --argjson pr_checks "$(printf '%s\n' "${pr_checks[@]+"${pr_checks[@]}"}" | jq -R 'select(. != "")' | jq -s .)" \
     --arg require_pr "$require_pr" \
     --arg admin_bypass "$admin_bypass" \
-    --argjson admin "$ADMIN_ROLE_ID" '
+    --argjson admin "$ADMIN_ROLE_ID" \
+    --argjson actions "$ACTIONS_APP_ID" '
     def managed: ["deletion", "non_fast_forward", "required_linear_history",
                   "required_status_checks", "pull_request"];
     def admin_actor: {actor_id: $admin, actor_type: "RepositoryRole", bypass_mode: "always"};
@@ -125,7 +131,8 @@ ruleset_payload() {
     | (if $new_pr != null or ($new_bypass | any(is_admin))
        then $new_checks + [$pr_checks[] as $c
               | select($new_checks | map(.context) | index($c) | not) | {context: $c}]
-       else $new_checks end) as $new_checks
+       else $new_checks end
+       | map(if .integration_id == null then .integration_id = $actions else . end)) as $new_checks
     | {
         name: ($old.name // $name),
         target: "branch",

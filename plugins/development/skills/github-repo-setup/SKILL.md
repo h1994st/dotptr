@@ -51,7 +51,8 @@ The script `scripts/gh-repo-setup.sh` does all reads and writes. Do not call
 - Auto-merge on.
 - Delete the head branch after a merge.
 - One ruleset for the default branch: restrict deletions, block force pushes,
-  require linear history, and the chosen status checks and PR rule. Other
+  require linear history, and the chosen status checks and PR rule. Each
+  required check must come from GitHub Actions, not from any source. Other
   rules in an existing ruleset stay.
 - The PR template and the `pr-body` workflow are present (audit only).
 - With release-please: GitHub Actions can create pull requests, so
