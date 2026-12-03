@@ -172,8 +172,8 @@ Verified on 2026-12-02:
   skills, run `npx skills add h1994st/rllvm`.
 - CI tests only Claude Code.
 - Codex updates of local plugins are not tested.
-- A release PR opened by release-please with the `GITHUB_TOKEN` does not start
-  CI. Merge it as the admin, or close and reopen it to start CI.
+- release-please does not rebase an open release PR when `main` changes. Run
+  `gh pr update-branch <number> --rebase` before you merge it.
 
 ## Development
 
