@@ -1,0 +1,14 @@
+{
+  "name": "dotptr",
+  "private": true,
+  "description": "Dotfiles for the agent era.",
+  "license": "MIT",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "skills": [
+      "./plugins/*/skills"
+    ]
+  }
+}

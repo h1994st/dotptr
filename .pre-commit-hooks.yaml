@@ -1,0 +1,28 @@
+- id: conventional-commit-msg
+  name: Conventional Commits message
+  description: Check the commit message against Conventional Commits and the body rule.
+  entry: plugins/development/skills/git-workflow/scripts/check-conventions.sh commit
+  language: unsupported_script
+  minimum_pre_commit_version: 4.4.0
+  stages: [commit-msg]
+  always_run: true
+
+- id: conventional-branch
+  name: Conventional Branch name
+  description: Check the current branch name against Conventional Branch.
+  entry: plugins/development/skills/git-workflow/scripts/check-conventions.sh branch
+  language: unsupported_script
+  minimum_pre_commit_version: 4.4.0
+  stages: [pre-push]
+  pass_filenames: false
+  always_run: true
+
+- id: just-lint
+  name: just lint
+  description: Run `just lint` when the justfile has a lint recipe.
+  entry: plugins/development/scripts/just-lint.sh
+  language: unsupported_script
+  minimum_pre_commit_version: 4.4.0
+  stages: [pre-commit]
+  pass_filenames: false
+  always_run: true

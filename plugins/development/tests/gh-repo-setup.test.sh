@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Tests for skills/github-repo-setup/scripts/gh-repo-setup.sh.
+# Offline: a stub `gh` serves fixtures and records each call.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT="$ROOT/skills/github-repo-setup/scripts/gh-repo-setup.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+failures=0
+
+check() {
+  if eval "$2"; then printf 'ok   %s\n' "$1"; else
+    printf 'FAIL %s: %s\n' "$1" "$2"
+    failures=$((failures + 1))
+  fi
+}
+
+payload() { "$SCRIPT" o/r --print-ruleset "$@"; }
+types() { jq -c '[.rules[].type] | sort'; }
+
+# Ruleset payload.
+p="$(payload)"
+check payload_name "jq -e '.name == \"default-branch\" and .target == \"branch\" and .enforcement == \"active\"' <<<'$p' >/dev/null"
+check payload_ref "jq -e '.conditions.ref_name.include == [\"~DEFAULT_BRANCH\"] and .conditions.ref_name.exclude == []' <<<'$p' >/dev/null"
+check payload_rules "[[ \$(types <<<'$p') == '[\"deletion\",\"non_fast_forward\",\"required_linear_history\"]' ]]"
+check payload_no_bypass "jq -e '.bypass_actors == []' <<<'$p' >/dev/null"
+
+p="$(payload --check check --check smoke)"
+check payload_checks "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"check\"}, {\"context\": \"smoke\"}]' <<<'$p' >/dev/null"
+
+p="$(payload --require-pr)"
+check payload_pr "jq -e '.rules[] | select(.type == \"pull_request\") | .parameters.allowed_merge_methods == [\"squash\"]' <<<'$p' >/dev/null"
+
+p="$(payload --admin-bypass)"
+check payload_bypass "jq -e '.bypass_actors == [{\"actor_id\": 5, \"actor_type\": \"RepositoryRole\", \"bypass_mode\": \"always\"}]' <<<'$p' >/dev/null"
+
+check usage_without_repo "! '$SCRIPT' --print-ruleset >/dev/null 2>&1"
+check usage_unknown_flag "! '$SCRIPT' o/r --nope >/dev/null 2>&1"
+
+# Stub gh: "gh api [-X METHOD] <path> ..." prints $FIX/<path with / as _>.json.
+mkdir -p "$TMP/bin"
+cat >"$TMP/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_LOG"
+[[ "$1" == api ]] || exit 1
+shift
+method=GET
+args=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -X) method="$2"; shift 2 ;;
+    --input) [[ "$2" == - ]] && cat >"$GH_LOG.$method"; shift 2 ;;
+    -F | -f | -H) shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+path="${args[0]}"
+[[ "$method" == GET ]] || { printf '{}\n'; exit 0; }
+file="$FIX/$(tr '/' '_' <<<"$path").json"
+[[ -f "$file" ]] || { printf '{"message":"Not Found"}\n'; exit 1; }
+cat "$file"
+STUB
+chmod +x "$TMP/bin/gh"
+export PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log"
+
+good_repo='{"default_branch": "main", "allow_squash_merge": true, "allow_merge_commit": false, "allow_rebase_merge": false, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "COMMIT_MESSAGES", "allow_auto_merge": true}'
+
+fixture() { # <dir>
+  export FIX="$TMP/$1"
+  mkdir -p "$FIX"
+  rm -f "$GH_LOG".*
+  : >"$GH_LOG"
+}
+
+# audit_all_ok
+fixture ok
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[{"id": 7, "name": "default-branch", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
+payload --check check | jq '. + {id: 7}' >"$FIX/repos_o_r_rulesets_7.json"
+check audit_all_ok "'$SCRIPT' o/r --check check >'$TMP/out'"
+check audit_all_ok_no_diff "! grep -q '^diff' '$TMP/out'"
+
+# audit_reports_diffs
+fixture diffs
+jq '.allow_merge_commit = true | .allow_auto_merge = false' <<<"$good_repo" >"$FIX/repos_o_r.json"
+printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
+check audit_diffs_exit1 "! '$SCRIPT' o/r >'$TMP/out'"
+check audit_diff_merge_commit "grep -qxF 'diff allow_merge_commit true -> false' '$TMP/out'"
+check audit_diff_auto_merge "grep -qxF 'diff allow_auto_merge false -> true' '$TMP/out'"
+check audit_ok_squash "grep -qxF 'ok   allow_squash_merge true' '$TMP/out'"
+check audit_diff_ruleset_missing "grep -qxF 'diff ruleset default-branch missing -> present' '$TMP/out'"
+
+# audit_reports_ruleset_rule_diff
+fixture rules
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[{"id": 7, "name": "default-branch", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
+payload | jq '. + {id: 7}' >"$FIX/repos_o_r_rulesets_7.json"
+check audit_rule_diff_exit1 "! '$SCRIPT' o/r --check check >'$TMP/out'"
+check audit_rule_diff_line "grep -q '^diff ruleset default-branch rules' '$TMP/out'"
+
+# audit_release_please_without_pr_title
+fixture rp
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
+printf '{}\n' >"$FIX/repos_o_r_contents_release-please-config.json.json"
+printf '{"default_workflow_permissions": "read", "can_approve_pull_request_reviews": false}\n' >"$FIX/repos_o_r_actions_permissions_workflow.json"
+"$SCRIPT" o/r >"$TMP/out" || true
+check audit_pr_title_missing "grep -qxF 'diff pr-title workflow missing -> present' '$TMP/out'"
+
+# release_please_needs_actions_pr_permission
+check rp_actions_permission_diff "grep -qxF 'diff actions can_approve_pull_request_reviews false -> true' '$TMP/out'"
+fixture rp-apply
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
+printf '{}\n' >"$FIX/repos_o_r_contents_release-please-config.json.json"
+printf '{"default_workflow_permissions": "read", "can_approve_pull_request_reviews": false}\n' >"$FIX/repos_o_r_actions_permissions_workflow.json"
+"$SCRIPT" o/r --apply >/dev/null || true
+check rp_apply_actions_permission "grep -q -- '-X PUT repos/o/r/actions/permissions/workflow' '$GH_LOG'"
+
+# no_release_please_no_actions_change
+fixture norp-apply
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
+"$SCRIPT" o/r --apply >/dev/null || true
+check norp_no_actions_change "! grep -q 'actions/permissions' '$GH_LOG'"
+
+# audit_pr_title_found_by_content
+fixture rp-content
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
+printf '{}\n' >"$FIX/repos_o_r_contents_release-please-config.json.json"
+printf '[{"path": ".github/workflows/lint-pr.yml"}, {"path": ".github/workflows/ci.yml"}]\n' >"$FIX/repos_o_r_contents_.github_workflows.json"
+jq -n --arg c "$(printf 'steps:\n  - uses: amannn/action-semantic-pull-request@v6\n' | base64)" '{content: $c}' >"$FIX/repos_o_r_contents_.github_workflows_lint-pr.yml.json"
+jq -n --arg c "$(printf 'steps: []\n' | base64)" '{content: $c}' >"$FIX/repos_o_r_contents_.github_workflows_ci.yml.json"
+"$SCRIPT" o/r >"$TMP/out" || true
+check audit_pr_title_by_content "grep -qxF 'ok   pr-title workflow present' '$TMP/out'"
+
+# audit_no_release_please_no_pr_title_line
+fixture norp
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
+"$SCRIPT" o/r >"$TMP/out" || true
+check audit_no_pr_title_line "! grep -q 'pr-title' '$TMP/out'"
+
+# apply_creates_ruleset
+fixture apply-new
+jq '.allow_merge_commit = true' <<<"$good_repo" >"$FIX/repos_o_r.json"
+printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
+"$SCRIPT" o/r --apply --check check >/dev/null || true
+check apply_patches_repo "grep -q -- '-X PATCH repos/o/r' '$GH_LOG'"
+check apply_posts_ruleset "grep -q -- '-X POST repos/o/r/rulesets' '$GH_LOG'"
+
+# apply_updates_ruleset
+fixture apply-old
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[{"id": 7, "name": "default-branch", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
+payload | jq '. + {id: 7}' >"$FIX/repos_o_r_rulesets_7.json"
+"$SCRIPT" o/r --apply --check check >/dev/null || true
+check apply_puts_ruleset "grep -q -- '-X PUT repos/o/r/rulesets/7' '$GH_LOG'"
+check apply_no_post "! grep -q -- '-X POST' '$GH_LOG'"
+
+# finds_ruleset_for_default_branch_by_condition
+fixture other-name
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[{"id": 8, "name": "release", "source_type": "Repository"}, {"id": 9, "name": "protect main", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
+payload | jq '. + {id: 8, name: "release", conditions: {ref_name: {include: ["refs/heads/release/*"], exclude: []}}}' >"$FIX/repos_o_r_rulesets_8.json"
+jq -n '{id: 9, name: "protect main", enforcement: "active", bypass_actors: [],
+  conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
+  rules: [{type: "deletion"}, {type: "pull_request", parameters: {allowed_merge_methods: ["squash"]}},
+    {type: "required_status_checks", parameters: {required_status_checks: [{context: "Build", integration_id: 15368}], strict_required_status_checks_policy: false}}]}' \
+  >"$FIX/repos_o_r_rulesets_9.json"
+"$SCRIPT" o/r --apply >/dev/null || true
+check apply_finds_by_condition "grep -q -- '-X PUT repos/o/r/rulesets/9' '$GH_LOG' && ! grep -q -- '-X POST' '$GH_LOG'"
+check apply_keeps_name "jq -e '.name == \"protect main\"' '$GH_LOG.PUT' >/dev/null"
+check apply_keeps_checks "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"Build\", \"integration_id\": 15368}]' '$GH_LOG.PUT' >/dev/null"
+check apply_keeps_pr "jq -e '[.rules[].type] | index(\"pull_request\") != null' '$GH_LOG.PUT' >/dev/null"
+check apply_adds_missing_rules "jq -e '[.rules[].type] | (index(\"non_fast_forward\") != null and index(\"required_linear_history\") != null)' '$GH_LOG.PUT' >/dev/null"
+
+# explicit_flags_override_existing
+rm -f "$GH_LOG".*
+: >"$GH_LOG"
+"$SCRIPT" o/r --apply --no-require-pr --check ci --admin-bypass >/dev/null || true
+check override_drops_pr "jq -e '[.rules[].type] | index(\"pull_request\") == null' '$GH_LOG.PUT' >/dev/null"
+check override_replaces_checks "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"ci\"}]' '$GH_LOG.PUT' >/dev/null"
+check override_adds_bypass "jq -e '.bypass_actors | length == 1' '$GH_LOG.PUT' >/dev/null"
+
+# require_pr_keeps_stricter_existing_rule (review finding 1)
+fixture strict
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[{"id": 9, "name": "protect main", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
+jq -n '{id: 9, name: "protect main", enforcement: "active", bypass_actors: [],
+  conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
+  rules: [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"},
+    {type: "pull_request", parameters: {required_approving_review_count: 2, require_code_owner_review: true,
+      dismiss_stale_reviews_on_push: true, require_last_push_approval: false,
+      required_review_thread_resolution: true, allowed_merge_methods: ["squash"]}},
+    {type: "required_status_checks", parameters: {required_status_checks: [{context: "check", integration_id: 15368}], strict_required_status_checks_policy: true}}]}' \
+  >"$FIX/repos_o_r_rulesets_9.json"
+check strict_audit_ok "'$SCRIPT' o/r --require-pr --check check >'$TMP/out'"
+"$SCRIPT" o/r --apply --require-pr --check check --check smoke >/dev/null || true
+check strict_keeps_approvals "jq -e '.rules[] | select(.type == \"pull_request\") | .parameters.required_approving_review_count == 2 and .parameters.require_code_owner_review == true' '$GH_LOG.PUT' >/dev/null"
+check strict_keeps_integration_id "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"check\", \"integration_id\": 15368}, {\"context\": \"smoke\"}]' '$GH_LOG.PUT' >/dev/null"
+check strict_keeps_strict_policy "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.strict_required_status_checks_policy == true' '$GH_LOG.PUT' >/dev/null"
+
+# audit_shows_pr_parameter_change: a merge method change is a diff, not ok.
+fixture pr-params
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[{"id": 9, "name": "protect main", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
+jq '.rules |= map(if .type == "pull_request" then .parameters.allowed_merge_methods = ["merge", "squash"] else . end)' \
+  "$TMP/strict/repos_o_r_rulesets_9.json" >"$FIX/repos_o_r_rulesets_9.json"
+check pr_params_diff "! '$SCRIPT' o/r --require-pr --check check >'$TMP/out' && grep -q '^diff ruleset protect main rules' '$TMP/out'"
+
+if ((failures > 0)); then
+  printf '%d failure(s)\n' "$failures"
+  exit 1
+fi

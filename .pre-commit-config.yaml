@@ -1,0 +1,26 @@
+# This repository publishes the hooks in .pre-commit-hooks.yaml. It runs the
+# same scripts from this tree, so a change is tested before it is published.
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: conventional-commit-msg
+        name: Conventional Commits message
+        entry: plugins/development/skills/git-workflow/scripts/check-conventions.sh commit
+        language: unsupported_script
+        stages: [commit-msg]
+        always_run: true
+      - id: conventional-branch
+        name: Conventional Branch name
+        entry: plugins/development/skills/git-workflow/scripts/check-conventions.sh branch
+        language: unsupported_script
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
+      - id: just-lint
+        name: just lint
+        entry: plugins/development/scripts/just-lint.sh
+        language: unsupported_script
+        stages: [pre-commit]
+        pass_filenames: false
+        always_run: true

@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# Audit a GitHub repository against the conventions, and apply them on request.
+#
+# Usage:
+#   gh-repo-setup.sh <owner/repo> [--apply] [--check NAME]... [--require-pr]
+#                    [--admin-bypass] [--print-ruleset]
+#
+#   (default)        Print "ok   <key> <value>" or "diff <key> <current> -> <expected>"
+#                    for each setting. Exit 1 when there is a diff.
+#   --apply          Change the settings and the ruleset, then audit again.
+#   --check NAME     Require the status check NAME on the default branch. The
+#                    names replace the current list; a name that is already
+#                    there keeps its app (integration_id). Without --check, the
+#                    current checks stay.
+#   --[no-]require-pr    Require (or do not require) a pull request before a
+#                    merge. Without the flag, the current choice stays. An
+#                    existing PR rule keeps its review settings; only the
+#                    merge method becomes squash.
+#   --[no-]admin-bypass  Let (or do not let) the repository admin role bypass
+#                    the ruleset. Without the flag, the current choice stays.
+#   --print-ruleset  Print the ruleset payload for a repository without a
+#                    ruleset, and make no API call.
+#
+# The ruleset for the default branch is the first repository ruleset whose
+# condition includes the default branch. Other rules in it stay unchanged.
+set -euo pipefail
+
+RULESET_NAME='default-branch'
+ADMIN_ROLE_ID=5
+SETTINGS='{
+  "allow_squash_merge": true,
+  "allow_merge_commit": false,
+  "allow_rebase_merge": false,
+  "squash_merge_commit_title": "PR_TITLE",
+  "squash_merge_commit_message": "COMMIT_MESSAGES",
+  "allow_auto_merge": true
+}'
+
+die() {
+  printf '%s\n' "$1" >&2
+  exit 2
+}
+
+repo=''
+apply=false
+print_ruleset=false
+require_pr=keep
+admin_bypass=keep
+checks_given=false
+checks=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --apply) apply=true ;;
+    --print-ruleset) print_ruleset=true ;;
+    --require-pr) require_pr=true ;;
+    --no-require-pr) require_pr=false ;;
+    --admin-bypass) admin_bypass=true ;;
+    --no-admin-bypass) admin_bypass=false ;;
+    --check)
+      [[ $# -ge 2 ]] || die "--check needs a name."
+      checks_given=true
+      checks+=("$2")
+      shift
+      ;;
+    -*) die "Unknown option: $1" ;;
+    *)
+      [[ -z "$repo" ]] || die "Give one repository."
+      repo="$1"
+      ;;
+  esac
+  shift
+done
+[[ "$repo" =~ ^[^/]+/[^/]+$ ]] || die "Usage: gh-repo-setup.sh <owner/repo> [options]"
+
+# ruleset_payload [existing-ruleset-json]: the ruleset to send. It starts from
+# the existing ruleset, adds the convention rules, and applies the flags.
+ruleset_payload() {
+  jq -n \
+    --argjson existing "${1:-null}" \
+    --arg name "$RULESET_NAME" \
+    --argjson checks "$(printf '%s\n' "${checks[@]+"${checks[@]}"}" | jq -R 'select(. != "")' | jq -s .)" \
+    --argjson checks_given "$checks_given" \
+    --arg require_pr "$require_pr" \
+    --arg admin_bypass "$admin_bypass" \
+    --argjson admin "$ADMIN_ROLE_ID" '
+    def managed: ["deletion", "non_fast_forward", "required_linear_history",
+                  "required_status_checks", "pull_request"];
+    def admin_actor: {actor_id: $admin, actor_type: "RepositoryRole", bypass_mode: "always"};
+    def is_admin: .actor_type == "RepositoryRole" and .actor_id == $admin;
+    ($existing // {}) as $old
+    | ($old.rules // [] | map(if .parameters == null then del(.parameters) else . end)) as $old_rules
+    | ($old_rules | map(select(.type == "required_status_checks")) | .[0]) as $old_checks
+    | ($old_rules | map(select(.type == "pull_request")) | .[0]) as $old_pr
+    | ($old.bypass_actors // [] | map({actor_id, actor_type, bypass_mode})) as $old_bypass
+    | ($old_checks.parameters.required_status_checks // []) as $old_list
+    | (if $checks_given
+       then [$checks[] as $c | ($old_list | map(select(.context == $c)) | .[0]) // {context: $c}]
+       else $old_list end) as $new_checks
+    | (if $require_pr == "true" and $old_pr != null
+       then $old_pr | .parameters.allowed_merge_methods = ["squash"]
+       elif $require_pr == "true" then {
+          type: "pull_request",
+          parameters: {
+            required_approving_review_count: 0,
+            dismiss_stale_reviews_on_push: false,
+            require_code_owner_review: false,
+            require_last_push_approval: false,
+            required_review_thread_resolution: false,
+            allowed_merge_methods: ["squash"]
+          }
+        }
+       elif $require_pr == "false" then null
+       else $old_pr end) as $new_pr
+    | {
+        name: ($old.name // $name),
+        target: "branch",
+        enforcement: "active",
+        conditions: ($old.conditions // {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}}),
+        bypass_actors: (
+          if $admin_bypass == "true" then ($old_bypass | map(select(is_admin | not))) + [admin_actor]
+          elif $admin_bypass == "false" then $old_bypass | map(select(is_admin | not))
+          else $old_bypass end),
+        rules: (
+          ($old_rules | map(select(.type as $t | managed | index($t) | not)))
+          + [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"}]
+          + (if ($new_checks | length) > 0 then [{
+              type: "required_status_checks",
+              parameters: (($old_checks.parameters // {strict_required_status_checks_policy: false})
+                           + {required_status_checks: $new_checks})
+            }] else [] end)
+          + (if $new_pr != null then [$new_pr] else [] end)
+        )
+      }'
+}
+
+# The parts of a ruleset that the audit compares.
+normalize_ruleset() {
+  jq -c '{
+    enforcement,
+    include: .conditions.ref_name.include,
+    bypass: [.bypass_actors[]? | {actor_id, actor_type, bypass_mode}] | sort_by(.actor_id),
+    rules: [.rules[] | .type] | sort,
+    checks: [.rules[] | select(.type == "required_status_checks")
+             | .parameters.required_status_checks[] | {context, integration_id}] | sort_by(.context),
+    pull_request: ([.rules[] | select(.type == "pull_request") | .parameters
+                    | {required_approving_review_count, dismiss_stale_reviews_on_push,
+                       require_code_owner_review, require_last_push_approval,
+                       required_review_thread_resolution, allowed_merge_methods}] | .[0])
+  }'
+}
+
+# existing_ruleset: print the repository ruleset for the default branch, or
+# nothing.
+existing_ruleset() {
+  local default_branch id ruleset
+  default_branch="$(gh api "repos/$repo" | jq -r '.default_branch // "main"')"
+  for id in $(gh api "repos/$repo/rulesets" |
+    jq -r '.[] | select((.source_type // "Repository") == "Repository") | .id'); do
+    ruleset="$(gh api "repos/$repo/rulesets/$id")"
+    if jq -e --arg ref "refs/heads/$default_branch" --arg name "$RULESET_NAME" \
+      '.name == $name or (.conditions.ref_name.include // [] | index("~DEFAULT_BRANCH") or index($ref))' \
+      <<<"$ruleset" >/dev/null; then
+      printf '%s' "$ruleset"
+      return 0
+    fi
+  done
+}
+
+# uses_release_please: return 0 when the repository has a release-please config.
+uses_release_please() {
+  gh api "repos/$repo/contents/release-please-config.json" >/dev/null 2>&1
+}
+
+# has_pr_title_workflow: return 0 when a workflow uses
+# amannn/action-semantic-pull-request.
+has_pr_title_workflow() {
+  local path
+  for path in $(gh api "repos/$repo/contents/.github/workflows" 2>/dev/null | jq -r 'if type == "array" then .[].path else empty end'); do
+    gh api "repos/$repo/contents/$path" 2>/dev/null | jq -r '.content // empty' | base64 --decode 2>/dev/null |
+      grep -q 'amannn/action-semantic-pull-request' && return 0
+  done
+  return 1
+}
+
+diffs=0
+report() { # <key> <current> <expected>
+  if [[ "$2" == "$3" ]]; then
+    printf 'ok   %s %s\n' "$1" "$2"
+  else
+    printf 'diff %s %s -> %s\n' "$1" "$2" "$3"
+    diffs=$((diffs + 1))
+  fi
+}
+
+audit() {
+  local current key existing want have
+  diffs=0
+  current="$(gh api "repos/$repo")"
+  for key in $(jq -r 'keys_unsorted[]' <<<"$SETTINGS"); do
+    report "$key" "$(jq -r --arg k "$key" '.[$k] | tostring' <<<"$current")" \
+      "$(jq -r --arg k "$key" '.[$k] | tostring' <<<"$SETTINGS")"
+  done
+
+  existing="$(existing_ruleset)"
+  if [[ -z "$existing" ]]; then
+    report "ruleset $RULESET_NAME" missing present
+  else
+    want="$(ruleset_payload "$existing" | normalize_ruleset)"
+    have="$(normalize_ruleset <<<"$existing")"
+    report "ruleset $(jq -r .name <<<"$existing") rules" "$have" "$want"
+  fi
+
+  if uses_release_please; then
+    # release-please opens its release PR with the GITHUB_TOKEN.
+    report "actions can_approve_pull_request_reviews" \
+      "$(gh api "repos/$repo/actions/permissions/workflow" | jq -r '.can_approve_pull_request_reviews | tostring')" true
+    if has_pr_title_workflow; then
+      report "pr-title workflow" present present
+    else
+      report "pr-title workflow" missing present
+    fi
+  fi
+  ((diffs == 0))
+}
+
+apply_settings() {
+  local args=() key value existing id
+  for key in $(jq -r 'keys_unsorted[]' <<<"$SETTINGS"); do
+    value="$(jq -r --arg k "$key" '.[$k]' <<<"$SETTINGS")"
+    if [[ "$value" == true || "$value" == false ]]; then
+      args+=(-F "$key=$value")
+    else
+      args+=(-f "$key=$value")
+    fi
+  done
+  gh api -X PATCH "repos/$repo" "${args[@]}" >/dev/null
+
+  if uses_release_please; then
+    gh api -X PUT "repos/$repo/actions/permissions/workflow" \
+      -F can_approve_pull_request_reviews=true >/dev/null
+  fi
+
+  existing="$(existing_ruleset)"
+  if [[ -z "$existing" ]]; then
+    ruleset_payload | gh api -X POST "repos/$repo/rulesets" --input - >/dev/null
+  else
+    id="$(jq -r .id <<<"$existing")"
+    ruleset_payload "$existing" | gh api -X PUT "repos/$repo/rulesets/$id" --input - >/dev/null
+  fi
+}
+
+if $print_ruleset; then
+  ruleset_payload
+  exit 0
+fi
+if $apply; then
+  apply_settings
+fi
+audit

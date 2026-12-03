@@ -1,0 +1,25 @@
+{
+  "name": "dotptr",
+  "description": "Dotfiles for the agent era.",
+  "owner": {
+    "name": "Shengtuo Hu",
+    "url": "https://github.com/h1994st"
+  },
+  "plugins": [
+    {
+      "name": "development",
+      "source": "./plugins/development",
+      "description": "Personal engineering conventions: commits, branches, PRs, writing, dependencies, formatting, and GitHub setup."
+    },
+    {
+      "name": "rllvm",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/h1994st/rllvm.git",
+        "path": "plugins/rllvm",
+        "ref": "main"
+      },
+      "description": "Capture LLVM bitcode from any build and query it through rllvm-query's MCP server."
+    }
+  ]
+}

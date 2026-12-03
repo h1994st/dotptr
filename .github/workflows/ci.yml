@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The same checks as the Git hooks, which a clone without
+      # `pre-commit install`, or `git commit --no-verify`, does not run.
+      - name: Check commit messages and branch name
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          check=plugins/development/skills/git-workflow/scripts/check-conventions.sh
+          if [ -n "$HEAD_REF" ]; then
+            "$check" branch "$HEAD_REF"
+            "$check" pr-title "$PR_TITLE"
+            "$check" commits "$BASE..HEAD"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            # A squash merge has a body built from the PR commits: check subjects.
+            "$check" subjects "$BEFORE..HEAD"
+          else
+            echo "::warning::No previous commit for this push (first push or force push). Only HEAD is checked."
+            "$check" subjects 'HEAD^!'
+          fi
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: extractions/setup-just@v4
+      - run: npm install -g @anthropic-ai/claude-code prettier
+      - run: pipx install pre-commit
+      - run: just lint test
+
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: extractions/setup-just@v4
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: just smoke
