@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/h1994st/dotptr/compare/development-v0.1.0...development-v0.1.1) (2026-12-03)
+
+
+### Features
+
+* **development:** add PR template and PR body check ([cf979a5](https://github.com/h1994st/dotptr/commit/cf979a524eeb3267235d0c0000df12c75d413881))
+
 ## 0.1.0 (2026-12-03)
 
 
