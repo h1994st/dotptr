@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/h1994st/dotptr/compare/development-v0.1.1...development-v0.1.2) (2026-12-03)
+
+
+### Features
+
+* **development:** require checks from GitHub Actions ([96f0f4b](https://github.com/h1994st/dotptr/commit/96f0f4b6591feeee7fb9c6d9e4b3df7efa049d17))
+
 ## [0.1.1](https://github.com/h1994st/dotptr/compare/development-v0.1.0...development-v0.1.1) (2026-12-03)
 
 
