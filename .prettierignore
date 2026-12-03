@@ -1,2 +1,3 @@
 # release-please writes these files in its own format.
 CHANGELOG.md
+.release-please-manifest.json
