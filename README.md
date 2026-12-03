@@ -172,8 +172,10 @@ Verified on 2026-12-02:
   skills, run `npx skills add h1994st/rllvm`.
 - CI tests only Claude Code.
 - Codex updates of local plugins are not tested.
-- release-please does not rebase an open release PR when `main` changes. Run
-  `gh pr update-branch <number> --rebase` before you merge it.
+- release-please updates an open release PR only when its release notes
+  change. After a commit that is not in the notes (for example `chore`, `ci`,
+  or `docs`), the PR stays on the older `main`. If the PR needs that commit,
+  for example to pass CI, run `gh pr update-branch <number> --rebase`.
 
 ## Development
 
