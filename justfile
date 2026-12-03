@@ -11,6 +11,8 @@ lint:
     claude plugin validate . --strict
     for p in plugins/*/; do claude plugin validate "$p" --strict || exit 1; done
     cmp plugins/development/skills/github-repo-setup/assets/pr-title.yml .github/workflows/pr-title.yml
+    cmp plugins/development/skills/github-repo-setup/assets/pr-body.yml .github/workflows/pr-body.yml
+    cmp plugins/development/skills/github-repo-setup/assets/pull_request_template.md .github/pull_request_template.md
     prettier --check .
     find plugins -name "*.sh" -exec shellcheck -x {} +
 

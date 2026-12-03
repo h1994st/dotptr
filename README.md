@@ -92,8 +92,8 @@ Run `pre-commit autoupdate` to move to the latest dotptr version.
 
 Git hooks run only in a clone where `pre-commit install` ran, and
 `git commit --no-verify` skips them. CI runs the same checks:
-`check-conventions.sh commits <range>` for the commit messages, and the PR
-title workflow for squash merges.
+`check-conventions.sh commits <range>` for the commit messages, the PR title
+workflow for squash merges, and the PR body workflow for the PR template.
 
 ## Update
 

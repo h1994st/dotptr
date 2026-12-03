@@ -45,8 +45,10 @@ Run the script from this skill directory, or use its full path.
 ## Pull requests
 
 - The PR title is a Conventional Commit subject. The squash commit uses it.
-- Keep the body short and simple: the problem, the change, and how you checked
-  it, in a few lines. Do not repeat the technical detail of the diff.
+- The body follows the PR template: `## Problem`, `## Changes`, and `## Test`,
+  each with one or two short sentences. Remove the template comments. Do not
+  repeat the technical detail of the diff. The `pr-body` check fails when a
+  section is missing or empty.
 - Do not hard-wrap the PR body.
 
 ## Merge and release

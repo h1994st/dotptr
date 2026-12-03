@@ -64,7 +64,7 @@ STUB
 chmod +x "$TMP/bin/gh"
 export PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log"
 
-good_repo='{"default_branch": "main", "allow_squash_merge": true, "allow_merge_commit": false, "allow_rebase_merge": false, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "COMMIT_MESSAGES", "allow_auto_merge": true}'
+good_repo='{"default_branch": "main", "allow_squash_merge": true, "allow_merge_commit": false, "allow_rebase_merge": false, "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "COMMIT_MESSAGES", "allow_auto_merge": true, "delete_branch_on_merge": true}'
 
 fixture() { # <dir>
   export FIX="$TMP/$1"
@@ -73,22 +73,50 @@ fixture() { # <dir>
   : >"$GH_LOG"
 }
 
+# workflows <file>=<content>...: serve these workflow files.
+workflows() {
+  local pair list='[]'
+  for pair in "$@"; do
+    list="$(jq -c --arg p ".github/workflows/${pair%%=*}" '. + [{path: $p}]' <<<"$list")"
+    jq -n --arg c "$(printf '%b' "${pair#*=}" | base64)" '{content: $c}' \
+      >"$FIX/repos_o_r_contents_.github_workflows_${pair%%=*}.json"
+  done
+  printf '%s\n' "$list" >"$FIX/repos_o_r_contents_.github_workflows.json"
+}
+PR_BODY_WF='pr-body.yml=jobs:\n  pr-body:\n    runs-on: ubuntu-24.04\n'
+PR_TITLE_WF='pr-title.yml=jobs:\n  conventional-title:\n    steps:\n      - uses: amannn/action-semantic-pull-request@v6\n'
+# pr_assets: the PR template and the PR body workflow are present.
+pr_assets() {
+  printf '[{"name": "pull_request_template.md", "type": "file"}]\n' >"$FIX/repos_o_r_contents_.github.json"
+  workflows "$PR_BODY_WF" "$@"
+}
+checks_of() { jq -c '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]' "$1"; }
+
 # audit_all_ok
 fixture ok
 printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
 printf '[{"id": 7, "name": "default-branch", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
 payload --check check | jq '. + {id: 7}' >"$FIX/repos_o_r_rulesets_7.json"
+pr_assets
 check audit_all_ok "'$SCRIPT' o/r --check check >'$TMP/out'"
 check audit_all_ok_no_diff "! grep -q '^diff' '$TMP/out'"
+check audit_ok_delete_branch "grep -qxF 'ok   delete_branch_on_merge true' '$TMP/out'"
+check audit_ok_pr_template "grep -qxF 'ok   pr template present' '$TMP/out'"
+check audit_ok_pr_body_workflow "grep -qxF 'ok   pr-body workflow present' '$TMP/out'"
+# Without a PR rule or the admin bypass, PR-only checks are not required.
+check audit_no_pr_checks_without_bypass "[[ \$(checks_of '$FIX/repos_o_r_rulesets_7.json') == '[\"check\"]' ]]"
 
 # audit_reports_diffs
 fixture diffs
-jq '.allow_merge_commit = true | .allow_auto_merge = false' <<<"$good_repo" >"$FIX/repos_o_r.json"
+jq '.allow_merge_commit = true | .allow_auto_merge = false | .delete_branch_on_merge = false' <<<"$good_repo" >"$FIX/repos_o_r.json"
 printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
 check audit_diffs_exit1 "! '$SCRIPT' o/r >'$TMP/out'"
 check audit_diff_merge_commit "grep -qxF 'diff allow_merge_commit true -> false' '$TMP/out'"
 check audit_diff_auto_merge "grep -qxF 'diff allow_auto_merge false -> true' '$TMP/out'"
 check audit_ok_squash "grep -qxF 'ok   allow_squash_merge true' '$TMP/out'"
+check audit_diff_delete_branch "grep -qxF 'diff delete_branch_on_merge false -> true' '$TMP/out'"
+check audit_diff_pr_template "grep -qxF 'diff pr template missing -> present' '$TMP/out'"
+check audit_diff_pr_body_workflow "grep -qxF 'diff pr-body workflow missing -> present' '$TMP/out'"
 check audit_diff_ruleset_missing "grep -qxF 'diff ruleset default-branch missing -> present' '$TMP/out'"
 
 # audit_reports_ruleset_rule_diff
@@ -197,7 +225,8 @@ jq -n '{id: 9, name: "protect main", enforcement: "active", bypass_actors: [],
       required_review_thread_resolution: true, allowed_merge_methods: ["squash"]}},
     {type: "required_status_checks", parameters: {required_status_checks: [{context: "check", integration_id: 15368}], strict_required_status_checks_policy: true}}]}' \
   >"$FIX/repos_o_r_rulesets_9.json"
-check strict_audit_ok "'$SCRIPT' o/r --require-pr --check check >'$TMP/out'"
+"$SCRIPT" o/r --require-pr --check check >"$TMP/out" || true
+check strict_audit_ok "! grep -q '^diff ruleset' '$TMP/out'"
 "$SCRIPT" o/r --apply --require-pr --check check --check smoke >/dev/null || true
 check strict_keeps_approvals "jq -e '.rules[] | select(.type == \"pull_request\") | .parameters.required_approving_review_count == 2 and .parameters.require_code_owner_review == true' '$GH_LOG.PUT' >/dev/null"
 check strict_keeps_integration_id "jq -e '.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks == [{\"context\": \"check\", \"integration_id\": 15368}, {\"context\": \"smoke\"}]' '$GH_LOG.PUT' >/dev/null"
@@ -210,6 +239,34 @@ printf '[{"id": 9, "name": "protect main", "source_type": "Repository"}]\n' >"$F
 jq '.rules |= map(if .type == "pull_request" then .parameters.allowed_merge_methods = ["merge", "squash"] else . end)' \
   "$TMP/strict/repos_o_r_rulesets_9.json" >"$FIX/repos_o_r_rulesets_9.json"
 check pr_params_diff "! '$SCRIPT' o/r --require-pr --check check >'$TMP/out' && grep -q '^diff ruleset protect main rules' '$TMP/out'"
+
+# pr_template_any_case_in_root
+fixture template-root
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[]\n' >"$FIX/repos_o_r_rulesets.json"
+printf '[{"name": "PULL_REQUEST_TEMPLATE.md", "type": "file"}]\n' >"$FIX/repos_o_r_contents.json"
+"$SCRIPT" o/r >"$TMP/out" || true
+check pr_template_root_upper "grep -qxF 'ok   pr template present' '$TMP/out'"
+
+# bypass_requires_pr_checks: with the admin bypass, the PR-only checks are required.
+fixture pr-checks
+printf '%s\n' "$good_repo" >"$FIX/repos_o_r.json"
+printf '[{"id": 7, "name": "default-branch", "source_type": "Repository"}]\n' >"$FIX/repos_o_r_rulesets.json"
+payload --check check --admin-bypass | jq '. + {id: 7}' >"$FIX/repos_o_r_rulesets_7.json"
+pr_assets "$PR_TITLE_WF"
+"$SCRIPT" o/r >"$TMP/out" || true
+check pr_checks_audit_diff "grep -q '^diff ruleset default-branch rules' '$TMP/out'"
+"$SCRIPT" o/r --apply >/dev/null || true
+check pr_checks_kept_and_added "[[ \$(checks_of '$GH_LOG.PUT') == '[\"check\",\"pr-body\",\"conventional-title\"]' ]]"
+rm -f "$GH_LOG".*
+"$SCRIPT" o/r --apply --check smoke >/dev/null || true
+check pr_checks_added_to_explicit "[[ \$(checks_of '$GH_LOG.PUT') == '[\"smoke\",\"pr-body\",\"conventional-title\"]' ]]"
+rm -f "$GH_LOG".*
+"$SCRIPT" o/r --apply --no-admin-bypass >/dev/null || true
+check pr_checks_not_added_without_bypass "[[ \$(checks_of '$GH_LOG.PUT') == '[\"check\"]' ]]"
+# A ruleset that already has them is clean.
+payload --check check --check pr-body --check conventional-title --admin-bypass | jq '. + {id: 7}' >"$FIX/repos_o_r_rulesets_7.json"
+check pr_checks_audit_ok "'$SCRIPT' o/r >'$TMP/out'"
 
 if ((failures > 0)); then
   printf '%d failure(s)\n' "$failures"

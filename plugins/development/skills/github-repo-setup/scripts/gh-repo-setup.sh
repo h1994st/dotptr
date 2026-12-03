@@ -23,6 +23,11 @@
 #
 # The ruleset for the default branch is the first repository ruleset whose
 # condition includes the default branch. Other rules in it stay unchanged.
+#
+# The checks that run only on pull requests (the pr-body and
+# conventional-title jobs, when their workflows exist) are added to the
+# required checks when the ruleset has a PR rule or the admin bypass. Without
+# either, they would block each direct push.
 set -euo pipefail
 
 RULESET_NAME='default-branch'
@@ -33,7 +38,8 @@ SETTINGS='{
   "allow_rebase_merge": false,
   "squash_merge_commit_title": "PR_TITLE",
   "squash_merge_commit_message": "COMMIT_MESSAGES",
-  "allow_auto_merge": true
+  "allow_auto_merge": true,
+  "delete_branch_on_merge": true
 }'
 
 die() {
@@ -48,6 +54,7 @@ require_pr=keep
 admin_bypass=keep
 checks_given=false
 checks=()
+pr_checks=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply) apply=true ;;
@@ -80,6 +87,7 @@ ruleset_payload() {
     --arg name "$RULESET_NAME" \
     --argjson checks "$(printf '%s\n' "${checks[@]+"${checks[@]}"}" | jq -R 'select(. != "")' | jq -s .)" \
     --argjson checks_given "$checks_given" \
+    --argjson pr_checks "$(printf '%s\n' "${pr_checks[@]+"${pr_checks[@]}"}" | jq -R 'select(. != "")' | jq -s .)" \
     --arg require_pr "$require_pr" \
     --arg admin_bypass "$admin_bypass" \
     --argjson admin "$ADMIN_ROLE_ID" '
@@ -111,15 +119,19 @@ ruleset_payload() {
         }
        elif $require_pr == "false" then null
        else $old_pr end) as $new_pr
+    | (if $admin_bypass == "true" then ($old_bypass | map(select(is_admin | not))) + [admin_actor]
+       elif $admin_bypass == "false" then $old_bypass | map(select(is_admin | not))
+       else $old_bypass end) as $new_bypass
+    | (if $new_pr != null or ($new_bypass | any(is_admin))
+       then $new_checks + [$pr_checks[] as $c
+              | select($new_checks | map(.context) | index($c) | not) | {context: $c}]
+       else $new_checks end) as $new_checks
     | {
         name: ($old.name // $name),
         target: "branch",
         enforcement: "active",
         conditions: ($old.conditions // {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}}),
-        bypass_actors: (
-          if $admin_bypass == "true" then ($old_bypass | map(select(is_admin | not))) + [admin_actor]
-          elif $admin_bypass == "false" then $old_bypass | map(select(is_admin | not))
-          else $old_bypass end),
+        bypass_actors: $new_bypass,
         rules: (
           ($old_rules | map(select(.type as $t | managed | index($t) | not)))
           + [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"}]
@@ -171,13 +183,28 @@ uses_release_please() {
   gh api "repos/$repo/contents/release-please-config.json" >/dev/null 2>&1
 }
 
-# has_pr_title_workflow: return 0 when a workflow uses
-# amannn/action-semantic-pull-request.
-has_pr_title_workflow() {
+# workflow_matches <ERE>: return 0 when a workflow file has a line that
+# matches ERE.
+workflow_matches() {
   local path
   for path in $(gh api "repos/$repo/contents/.github/workflows" 2>/dev/null | jq -r 'if type == "array" then .[].path else empty end'); do
     gh api "repos/$repo/contents/$path" 2>/dev/null | jq -r '.content // empty' | base64 --decode 2>/dev/null |
-      grep -q 'amannn/action-semantic-pull-request' && return 0
+      grep -qE "$1" && return 0
+  done
+  return 1
+}
+
+has_pr_title_workflow() { workflow_matches 'amannn/action-semantic-pull-request'; }
+has_pr_body_workflow() { workflow_matches '^  pr-body:'; }
+
+# has_pr_template: return 0 when .github/, the root, or docs/ has a pull
+# request template (a file or a directory, any case).
+has_pr_template() {
+  local dir
+  for dir in /.github '' /docs; do
+    gh api "repos/$repo/contents$dir" 2>/dev/null |
+      jq -r 'if type == "array" then .[].name else empty end' |
+      grep -qixE 'pull_request_template(\.md)?' && return 0
   done
   return 1
 }
@@ -208,6 +235,17 @@ audit() {
     want="$(ruleset_payload "$existing" | normalize_ruleset)"
     have="$(normalize_ruleset <<<"$existing")"
     report "ruleset $(jq -r .name <<<"$existing") rules" "$have" "$want"
+  fi
+
+  if has_pr_template; then
+    report "pr template" present present
+  else
+    report "pr template" missing present
+  fi
+  if has_pr_body_workflow; then
+    report "pr-body workflow" present present
+  else
+    report "pr-body workflow" missing present
   fi
 
   if uses_release_please; then
@@ -253,6 +291,8 @@ if $print_ruleset; then
   ruleset_payload
   exit 0
 fi
+has_pr_body_workflow && pr_checks+=(pr-body)
+has_pr_title_workflow && pr_checks+=(conventional-title)
 if $apply; then
   apply_settings
 fi
