@@ -1,8 +1,24 @@
-# dotptr
+<p align="center">
+  <img src="assets/dotptr.svg" alt="dotptr icon" width="128" height="128">
+</p>
 
-**Dotfiles for the agent era.**
+<h1 align="center">dotptr</h1>
 
-Agents come and go. Workflows stay.
+<p align="center">
+  <strong>Dotfiles for the agent era.</strong><br>
+  Agents come and go. Workflows stay.
+</p>
+
+<p align="center">
+  <a href="https://github.com/h1994st/dotptr/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/h1994st/dotptr/ci.yml?branch=main&label=CI" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/h1994st/dotptr" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Claude%20Code-marketplace-d97757" alt="Claude Code marketplace">
+  <img src="https://img.shields.io/badge/Codex-marketplace-000000" alt="Codex marketplace">
+  <img src="https://img.shields.io/badge/Pi-package-4b5563" alt="Pi package">
+</p>
 
 dotptr is a personal collection of skills, plugins, and agent configuration. It
 is also a plugin marketplace for local plugins and for plugins in other
