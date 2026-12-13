@@ -52,5 +52,5 @@ jobs:
         with:
           node-version: 24
       - uses: extractions/setup-just@v4
-      - run: npm install -g @anthropic-ai/claude-code
+      - run: npm install -g @anthropic-ai/claude-code @openai/codex
       - run: just smoke

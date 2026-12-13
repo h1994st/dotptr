@@ -195,8 +195,8 @@ uses_release_please() {
 workflow_matches() {
   local path
   for path in $(gh api "repos/$repo/contents/.github/workflows" 2>/dev/null | jq -r 'if type == "array" then .[].path else empty end'); do
-    gh api "repos/$repo/contents/$path" 2>/dev/null | jq -r '.content // empty' | base64 --decode 2>/dev/null |
-      grep -qE "$1" && return 0
+    grep -qE "$1" <<<"$(gh api "repos/$repo/contents/$path" 2>/dev/null | jq -r '.content // empty' | base64 --decode 2>/dev/null)" &&
+      return 0
   done
   return 1
 }
@@ -209,9 +209,8 @@ has_pr_body_workflow() { workflow_matches '^  pr-body:'; }
 has_pr_template() {
   local dir
   for dir in /.github '' /docs; do
-    gh api "repos/$repo/contents$dir" 2>/dev/null |
-      jq -r 'if type == "array" then .[].name else empty end' |
-      grep -qixE 'pull_request_template(\.md)?' && return 0
+    grep -qixE 'pull_request_template(\.md)?' <<<"$(gh api "repos/$repo/contents$dir" 2>/dev/null |
+      jq -r 'if type == "array" then .[].name else empty end')" && return 0
   done
   return 1
 }

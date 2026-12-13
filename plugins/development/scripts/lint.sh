@@ -24,7 +24,7 @@ while IFS= read -r root; do
   [[ -n "$root" && -d "$root" ]] || continue
   opted_in "$root" || continue
   [[ -f "$root/justfile" || -f "$root/Justfile" || -f "$root/.justfile" ]] || continue
-  (cd "$root" && just --summary 2>/dev/null) | tr ' ' '\n' | grep -qxF lint || continue
+  grep -qxF lint <<<"$( (cd "$root" && just --summary 2>/dev/null) | tr ' ' '\n')" || continue
   if ! output="$(cd "$root" && just lint 2>&1)"; then
     printf "\`just lint\` failed in %s:\n%s\n" "$root" "$(tail -n "$MAX_LINES" <<<"$output")" >&2
     status=2
