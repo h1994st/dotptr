@@ -46,10 +46,10 @@ package.json                      Pi package metadata
 
 ## Plugins
 
-| Plugin        | Source                                                                    | Contents                                                 |
-| ------------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `development` | [`plugins/development`](plugins/development)                              | Conventions: skills, a mod, and formatter and lint hooks |
-| `rllvm`       | [h1994st/rllvm](https://github.com/h1994st/rllvm/tree/main/plugins/rllvm) | Capture and query LLVM bitcode                           |
+| Plugin        | Version                                                                                                                                                                                                                                                                                                  | Source                                                                    | Contents                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `development` | [![development version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fh1994st%2Fdotptr%2Fmain%2Fplugins%2Fdevelopment%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version)](plugins/development/.claude-plugin/plugin.json)                         | [`plugins/development`](plugins/development)                              | Conventions: skills, a mod, and formatter and lint hooks |
+| `rllvm`       | [![rllvm version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fh1994st%2Frllvm%2Fmain%2Fplugins%2Frllvm%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version)](https://github.com/h1994st/rllvm/blob/main/plugins/rllvm/.claude-plugin/plugin.json) | [h1994st/rllvm](https://github.com/h1994st/rllvm/tree/main/plugins/rllvm) | Capture and query LLVM bitcode                           |
 
 ## Install
 
