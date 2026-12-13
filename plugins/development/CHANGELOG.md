@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/h1994st/dotptr/compare/development-v0.1.2...development-v0.1.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* **development:** avoid grep -q race under pipefail ([#6](https://github.com/h1994st/dotptr/issues/6)) ([0bed053](https://github.com/h1994st/dotptr/commit/0bed053c8ad404f9b0ceb00ea984489e35d13397))
+
 ## [0.1.2](https://github.com/h1994st/dotptr/compare/development-v0.1.1...development-v0.1.2) (2026-12-03)
 
 
