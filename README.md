@@ -174,7 +174,7 @@ Verified on 2026-12-02:
   file. CI runs the same install test.
 - Codex 0.173.0: the marketplace adds from GitHub, and both plugins install,
   also rllvm through `git-subdir`. Skills, hooks, and MCP in a live session
-  are not tested.
+  are not tested. CI runs the same install test.
 - Pi 0.73.1: `pi install` clones the package and `pi list` shows it. The skill
   load in a live session is not tested.
 - `npx skills`: it lists the five `development` skills. An installed
@@ -186,7 +186,8 @@ Verified on 2026-12-02:
 - Codex does not load subagents or mods. It changes commands into skills.
 - Pi and `npx skills` get only the skills of local plugins. To get the rllvm
   skills, run `npx skills add h1994st/rllvm`.
-- CI tests only Claude Code.
+- CI tests only the marketplace and the plugin install in Codex. It does not
+  test Codex in a live session.
 - Codex updates of local plugins are not tested.
 - release-please updates an open release PR only when its release notes
   change. After a commit that is not in the notes (for example `chore`, `ci`,
