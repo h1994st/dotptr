@@ -25,9 +25,16 @@ The hooks need `jq` and `git`. Each formatter runs only when it is installed:
 
 ## Use the conventions in a repository
 
-Run the `repo-init` skill. It writes the conventions block into `AGENTS.md`,
-links `CLAUDE.md` to it, and installs the dotptr Git hooks with pre-commit. The
-Claude Code hooks act only in a repository with the block.
+Run the `repo-init` skill. It asks which parts to configure:
+
+- **Project rules:** the conventions block in `AGENTS.md`. `CLAUDE.md`
+  contains only `@AGENTS.md`, and the skill moves other text into `AGENTS.md`.
+- **Pre-commit hooks:** the dotptr Git hooks.
+- **GitHub repository:** the `github-repo-setup` skill. It asks for the
+  ruleset and the PR template, title, and body checks. A private repository
+  on GitHub Free gets no ruleset and no auto-merge.
+
+The Claude Code hooks act only in a repository with the block.
 
 ## Turn the plugin off in one repository
 

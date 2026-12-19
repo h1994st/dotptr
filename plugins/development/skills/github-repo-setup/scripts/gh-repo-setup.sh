@@ -2,24 +2,38 @@
 # Audit a GitHub repository against the conventions, and apply them on request.
 #
 # Usage:
-#   gh-repo-setup.sh <owner/repo> [--apply] [--check NAME]... [--require-pr]
-#                    [--admin-bypass] [--print-ruleset]
+#   gh-repo-setup.sh <owner/repo> [--apply] [--check NAME]... [--no-checks]
+#                    [--[no-]require-pr] [--[no-]admin-bypass] [--pr-template]
+#                    [--pr-title-check] [--pr-body-check] [--print-ruleset]
 #
-#   (default)        Print "ok   <key> <value>" or "diff <key> <current> -> <expected>"
-#                    for each setting. Exit 1 when there is a diff.
+#   (default)        Print "ok   <key> <value>", "diff <key> <current> -> <expected>",
+#                    or "skip <key> <reason>" for each setting. Exit 1 when
+#                    there is a diff.
 #   --apply          Change the settings and the ruleset, then audit again.
 #   --check NAME     Require the status check NAME on the default branch. The
 #                    names replace the current list; a name that is already
 #                    there keeps its app (integration_id). Without --check, the
 #                    current checks stay.
+#   --no-checks      Require no status checks (other than the PR-only checks
+#                    below).
 #   --[no-]require-pr    Require (or do not require) a pull request before a
 #                    merge. Without the flag, the current choice stays. An
 #                    existing PR rule keeps its review settings; only the
 #                    merge method becomes squash.
 #   --[no-]admin-bypass  Let (or do not let) the repository admin role bypass
 #                    the ruleset. Without the flag, the current choice stays.
+#   --pr-template    Expect a PR template in the repository.
+#   --pr-title-check Expect the pr-title workflow (conventional-title job).
+#   --pr-body-check  Expect the pr-body workflow, and also the PR template.
+#                    Without these flags, a missing file is a "skip" line.
 #   --print-ruleset  Print the ruleset payload for a repository without a
 #                    ruleset, and make no API call.
+#
+# GitHub Free has no rulesets and no auto-merge in private repositories. For a
+# private repository, the script reads the rulesets to find the plan: GitHub
+# answers "Upgrade to GitHub Pro ..." (HTTP 403) on the Free plan. Then the
+# audit shows "skip" lines for the ruleset and auto-merge, and --apply does not
+# change them. A paid plan gets the same setup as a public repository.
 #
 # The ruleset for the default branch is the first repository ruleset whose
 # condition includes the default branch. Other rules in it stay unchanged.
@@ -58,6 +72,10 @@ print_ruleset=false
 require_pr=keep
 admin_bypass=keep
 checks_given=false
+no_checks=false
+want_template=false
+want_title=false
+want_body=false
 checks=()
 pr_checks=()
 while [[ $# -gt 0 ]]; do
@@ -68,6 +86,10 @@ while [[ $# -gt 0 ]]; do
     --no-require-pr) require_pr=false ;;
     --admin-bypass) admin_bypass=true ;;
     --no-admin-bypass) admin_bypass=false ;;
+    --no-checks) no_checks=true checks_given=true ;;
+    --pr-template) want_template=true ;;
+    --pr-title-check) want_title=true ;;
+    --pr-body-check) want_body=true want_template=true ;;
     --check)
       [[ $# -ge 2 ]] || die "--check needs a name."
       checks_given=true
@@ -83,6 +105,7 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 [[ "$repo" =~ ^[^/]+/[^/]+$ ]] || die "Usage: gh-repo-setup.sh <owner/repo> [options]"
+if $no_checks && ((${#checks[@]} > 0)); then die "Give --check or --no-checks, not both."; fi
 
 # ruleset_payload [existing-ruleset-json]: the ruleset to send. It starts from
 # the existing ruleset, adds the convention rules, and applies the flags.
@@ -215,6 +238,17 @@ has_pr_template() {
   return 1
 }
 
+# asset <key> <wanted> <present-command>: report a file in the repository.
+asset() {
+  if "$3"; then
+    report "$1" present present
+  elif $2; then
+    report "$1" missing present
+  else
+    printf 'skip %s missing (not requested)\n' "$1"
+  fi
+}
+
 diffs=0
 report() { # <key> <current> <expected>
   if [[ "$2" == "$3" ]]; then
@@ -229,13 +263,24 @@ audit() {
   local current key existing want have
   diffs=0
   current="$(gh api "repos/$repo")"
+  if $private; then
+    printf 'ok   visibility private\n'
+    printf 'ok   plan %s\n' "$(if $free; then echo free; else echo paid; fi)"
+  else
+    printf 'ok   visibility public\n'
+  fi
   for key in $(jq -r 'keys_unsorted[]' <<<"$SETTINGS"); do
+    if $free && [[ "$key" == allow_auto_merge ]]; then
+      printf 'skip %s (private repository on GitHub Free)\n' "$key"
+      continue
+    fi
     report "$key" "$(jq -r --arg k "$key" '.[$k] | tostring' <<<"$current")" \
       "$(jq -r --arg k "$key" '.[$k] | tostring' <<<"$SETTINGS")"
   done
 
-  existing="$(existing_ruleset)"
-  if [[ -z "$existing" ]]; then
+  if $free; then
+    printf 'skip ruleset (private repository on GitHub Free)\n'
+  elif existing="$(existing_ruleset)" && [[ -z "$existing" ]]; then
     report "ruleset $RULESET_NAME" missing present
   else
     want="$(ruleset_payload "$existing" | normalize_ruleset)"
@@ -243,26 +288,14 @@ audit() {
     report "ruleset $(jq -r .name <<<"$existing") rules" "$have" "$want"
   fi
 
-  if has_pr_template; then
-    report "pr template" present present
-  else
-    report "pr template" missing present
-  fi
-  if has_pr_body_workflow; then
-    report "pr-body workflow" present present
-  else
-    report "pr-body workflow" missing present
-  fi
+  asset "pr template" "$want_template" has_pr_template
+  asset "pr-body workflow" "$want_body" has_pr_body_workflow
+  asset "pr-title workflow" "$want_title" has_pr_title_workflow
 
   if uses_release_please; then
     # release-please opens its release PR with the GITHUB_TOKEN.
     report "actions can_approve_pull_request_reviews" \
       "$(gh api "repos/$repo/actions/permissions/workflow" | jq -r '.can_approve_pull_request_reviews | tostring')" true
-    if has_pr_title_workflow; then
-      report "pr-title workflow" present present
-    else
-      report "pr-title workflow" missing present
-    fi
   fi
   ((diffs == 0))
 }
@@ -270,6 +303,7 @@ audit() {
 apply_settings() {
   local args=() key value existing id
   for key in $(jq -r 'keys_unsorted[]' <<<"$SETTINGS"); do
+    if $free && [[ "$key" == allow_auto_merge ]]; then continue; fi
     value="$(jq -r --arg k "$key" '.[$k]' <<<"$SETTINGS")"
     if [[ "$value" == true || "$value" == false ]]; then
       args+=(-F "$key=$value")
@@ -284,6 +318,7 @@ apply_settings() {
       -F can_approve_pull_request_reviews=true >/dev/null
   fi
 
+  if $free; then return 0; fi
   existing="$(existing_ruleset)"
   if [[ -z "$existing" ]]; then
     ruleset_payload | gh api -X POST "repos/$repo/rulesets" --input - >/dev/null
@@ -296,6 +331,13 @@ apply_settings() {
 if $print_ruleset; then
   ruleset_payload
   exit 0
+fi
+private="$(gh api "repos/$repo" | jq -r '.private // false')"
+# free: a private repository on GitHub Free, without rulesets and auto-merge.
+free=false
+if $private && ! probe="$(gh api "repos/$repo/rulesets" 2>&1)" &&
+  grep -q 'Upgrade to GitHub' <<<"$probe"; then
+  free=true
 fi
 has_pr_body_workflow && pr_checks+=(pr-body)
 has_pr_title_workflow && pr_checks+=(conventional-title)

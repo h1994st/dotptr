@@ -1,6 +1,6 @@
-# The squash merge uses the pull request title as the commit message.
-# Release Please reads these commit messages, so the title must follow
-# Conventional Commits.
+# The squash merge uses the pull request title as the commit message, so the
+# title must follow Conventional Commits. Tools such as Release Please read
+# these commit messages.
 name: PR Title
 
 on:
