@@ -36,6 +36,8 @@ you clone. The hooks in `.pre-commit-config.yaml` run the scripts of this tree.
 
 Follow these rules. A rule that names a skill has more detail in that skill.
 
+- Write all project instructions for agents in `AGENTS.md`, for Claude Code
+  too. `CLAUDE.md` contains only `@AGENTS.md`. Do not add text to `CLAUDE.md`.
 - Commits use Conventional Commits. Keep the body empty, or write one or two
   short sentences when necessary. Git hooks (pre-commit) check each commit
   message and each pushed branch name. Do not skip them with `--no-verify`.

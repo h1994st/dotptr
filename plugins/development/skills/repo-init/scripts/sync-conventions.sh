@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-# Write the conventions block into AGENTS.md and import AGENTS.md from CLAUDE.md.
+# Write the conventions block into AGENTS.md and make CLAUDE.md import it.
 #
 # Usage: sync-conventions.sh [REPO_DIR]
 #   REPO_DIR defaults to the Git root of the current directory.
 #
-# Prints "updated <file>" or "unchanged <file>" for AGENTS.md and CLAUDE.md.
+# AGENTS.md holds all project instructions. The script moves the text of
+# CLAUDE.md (all lines but "@AGENTS.md") into AGENTS.md, before the block, and
+# then CLAUDE.md contains only "@AGENTS.md". When AGENTS.md already contains
+# that text, the script does not copy it again. A symlink between the two files
+# becomes two files. A symlink from AGENTS.md to another file stays, and the
+# script writes through it.
+#
+# Prints "moved CLAUDE.md text to AGENTS.md" when it moves text, then
+# "updated <file>" or "unchanged <file>" for AGENTS.md and CLAUDE.md.
 set -euo pipefail
 
 START='<!-- dotptr:conventions -->'
@@ -52,11 +60,43 @@ install_file() {
   fi
 }
 
+# trim: remove the conventions block and the blank lines at the start and the
+# end.
+trim() {
+  awk -v start="$START" -v end="$END" '
+    $0 == start { skip = 1; next }
+    skip { if ($0 == end) skip = 0; next }
+    NF { found = 1 }
+    found { buf[++n] = $0; if (NF) last = n }
+    END { for (i = 1; i <= last; i++) print buf[i] }
+  '
+}
+
 agents="$root/AGENTS.md"
+claude="$root/CLAUDE.md"
+same=false
+if [[ -e "$agents" && -e "$claude" && "$agents" -ef "$claude" ]]; then same=true; fi
+
+# The text of CLAUDE.md to move into AGENTS.md.
+: >"$tmp/moved"
+if ! $same && [[ -f "$claude" ]]; then
+  { grep -vxF "$IMPORT" "$claude" || true; } | trim >"$tmp/moved"
+fi
+if [[ -s "$tmp/moved" && -f "$agents" ]] &&
+  [[ "$(cat "$agents")" == *"$(cat "$tmp/moved")"* ]]; then
+  : >"$tmp/moved"
+fi
+# The moved text and the block, with a blank line between them.
+if [[ -s "$tmp/moved" ]]; then
+  { cat "$tmp/moved" && printf '\n' && cat "$tmp/block"; } >"$tmp/insert"
+else
+  cp "$tmp/block" "$tmp/insert"
+fi
+
 if [[ -f "$agents" ]] && grep -qxF "$START" "$agents"; then
   grep -qxF "$END" "$agents" || die "AGENTS.md has '$START' but no '$END'."
-  awk -v start="$START" -v end="$END" -v block="$tmp/block" '
-    $0 == start { while ((getline line < block) > 0) print line; skip = 1; next }
+  awk -v start="$START" -v end="$END" -v insert="$tmp/insert" '
+    $0 == start { while ((getline line < insert) > 0) print line; skip = 1; next }
     skip && $0 == end { skip = 0; next }
     !skip { print }
   ' "$agents" >"$tmp/agents"
@@ -64,23 +104,16 @@ elif [[ -s "$agents" ]]; then
   cp "$agents" "$tmp/agents"
   ensure_newline "$tmp/agents"
   printf '\n' >>"$tmp/agents"
-  cat "$tmp/block" >>"$tmp/agents"
+  cat "$tmp/insert" >>"$tmp/agents"
 else
-  cp "$tmp/block" "$tmp/agents"
+  cp "$tmp/insert" "$tmp/agents"
 fi
-install_file "$tmp/agents" "$agents"
+printf '%s\n' "$IMPORT" >"$tmp/claude"
 
-claude="$root/CLAUDE.md"
-if [[ "$claude" -ef "$agents" ]]; then
-  # One file is a symlink to the other, so CLAUDE.md already has the rules.
-  cp "$claude" "$tmp/claude"
-elif [[ -f "$claude" ]] && grep -qxF "$IMPORT" "$claude"; then
-  cp "$claude" "$tmp/claude"
-elif [[ -s "$claude" ]]; then
-  cp "$claude" "$tmp/claude"
-  ensure_newline "$tmp/claude"
-  printf '\n%s\n' "$IMPORT" >>"$tmp/claude"
-else
-  printf '%s\n' "$IMPORT" >"$tmp/claude"
+# Split a symlink between the two files: AGENTS.md keeps the text.
+if $same; then
+  if [[ -L "$agents" && ! -L "$claude" ]]; then rm "$agents"; else rm "$claude"; fi
 fi
+if [[ -s "$tmp/moved" ]]; then printf 'moved CLAUDE.md text to AGENTS.md\n'; fi
+install_file "$tmp/agents" "$agents"
 install_file "$tmp/claude" "$claude"
