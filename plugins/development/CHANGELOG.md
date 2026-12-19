@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/h1994st/dotptr/compare/development-v0.1.3...development-v0.1.4) (2026-12-19)
+
+
+### Features
+
+* **development:** make repo-init and GitHub setup opt-in ([#9](https://github.com/h1994st/dotptr/issues/9)) ([1e0bbe3](https://github.com/h1994st/dotptr/commit/1e0bbe35e43c82770e26959d2dcc42ba69565fa7))
+
 ## [0.1.3](https://github.com/h1994st/dotptr/compare/development-v0.1.2...development-v0.1.3) (2026-12-13)
 
 
